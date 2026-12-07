@@ -235,7 +235,7 @@ const lsSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(
 let busy=false;const turns=[];
 
 // ---- Gemini connection ----
-const MODELS=['gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-2.5-flash'];
+const MODELS=['gemini-3.5-flash-lite','gemini-3.8-flash','gemini-3.6-flash','gemini-3.1-flash-lite','gemini-flash-lite-latest'];
 const KEY='ccc-gemini-key',MODEL='ccc-gemini-model',OK='ccc-gemini-ok';
 (function keyFromLink(){const m=location.hash.match(/key=([^&]+)/);if(m){lsSet(KEY,decodeURIComponent(m[1]));try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}})();
 const getKey=()=>(lsGet(KEY)||'').trim();
@@ -243,13 +243,15 @@ async function gemini(system,contents){
  const key=getKey();if(!key)throw{code:'nokey'};
  const sel=lsGet(MODEL)||'auto';const list=sel!=='auto'?[sel]:[...new Set([lsGet(OK),...MODELS].filter(Boolean))];let last=null;
  for(const model of list){let r;
-  try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents,generationConfig:{temperature:0.2,maxOutputTokens:4096}})})}
-  catch(e){throw{code:'network'}}
+  const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),20000);
+  try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents,generationConfig:{temperature:0.2,maxOutputTokens:4096}}),signal:ctl.signal})}
+  catch(e){clearTimeout(timer);if(e&&e.name==='AbortError'){last={code:'busy'};continue}throw{code:'network'}}
+  clearTimeout(timer);
   if(r.ok){const j=await r.json();const c=(j.candidates||[])[0];const parts=(c&&c.content&&c.content.parts)||[];const text=parts.filter(p=>p.text&&!p.thought).map(p=>p.text).join('').trim();if(text){lsSet(OK,model);return{text,model}}last={code:'empty'};continue}
   let msg='';try{msg=((await r.json()).error||{}).message||''}catch(e){}
   if(/api key not valid|API_KEY_INVALID/i.test(msg))throw{code:'badkey'};
   if(r.status===403)throw{code:'forbidden',detail:msg};
-  last={code:r.status===429?'quota':'model',detail:msg};
+  last={code:r.status===429?'quota':(r.status===503?'busy':'model'),detail:msg};
  }
  throw last||{code:'model'}}
 function errText(e){const c=e&&e.code;return({
@@ -258,7 +260,8 @@ function errText(e){const c=e&&e.code;return({
  forbidden:'Google refused the request. If the key is restricted to certain websites, add this site\'s address to the key in Google Cloud.',
  quota:'The free Gemini limit was reached. Wait a minute and try again, or pick another model in AI settings.',
  network:'Could not reach Gemini. Check the internet connection and try again.',
- empty:'Gemini returned an empty answer. Please try again.'
+ empty:'Gemini returned an empty answer. Please try again.',
+ busy:'Gemini is very busy right now. Please try again in a moment.'
 })[c]||'Gemini could not answer right now. Try again, or pick another model in AI settings.'}
 
 // ---- prompts ----
